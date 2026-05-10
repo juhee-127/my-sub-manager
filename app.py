@@ -1,10 +1,13 @@
 import streamlit as st
 import pandas as pd
-from datetime import date
+import plotly.express as px
 import json
 import os
+from datetime import date
 
-# --- 기존 데이터 및 로직 ---
+# -----------------------------------
+# 1. 사전 정의된 서비스 데이터 및 파일 설정
+# -----------------------------------
 service_data = {
     "넷플릭스": {"가격": 17000, "카테고리": "OTT"},
     "디즈니 플러스": {"가격": 9900, "카테고리": "OTT"},
@@ -19,15 +22,18 @@ service_data = {
 
 DATA_FILE = "subscriptions.json"
 
-def save_data(subscriptions):
-    with open(DATA_FILE, "w", encoding="utf-8") as file:
-        json.dump(subscriptions, file, ensure_ascii=False, indent=4)
-
+# -----------------------------------
+# 2. 핵심 함수 (알고리즘 및 저장 로직)
+# -----------------------------------
 def load_data():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r", encoding="utf-8") as file:
             return json.load(file)
     return []
+
+def save_data(subscriptions):
+    with open(DATA_FILE, "w", encoding="utf-8") as file:
+        json.dump(subscriptions, file, ensure_ascii=False, indent=4)
 
 def calculate_cost_per_hour(price, usage_time):
     if usage_time > 0:
@@ -37,141 +43,172 @@ def calculate_cost_per_hour(price, usage_time):
 
 def get_cost_grade(cost_per_hour):
     if cost_per_hour <= 2000:
-        return "좋음", "🟢"
-    elif cost_per_hour <= 5000:
-        return "보통", "🟡"
-    else:
-        return "나쁨", "🔴"
-
-# --- 스트림릿 화면 구성 ---
-st.set_page_config(page_title="구독 통합 관리", page_icon="💸", layout="wide")
-st.title("💸 개인용 구독 서비스 통합 관리 시스템")
-
-# 데이터 불러오기 (세션 상태에 저장)
-if 'subs' not in st.session_state:
-    st.session_state.subs = load_data()
+        return "좋음", "🟢 초록색"
+    elif cost_per_hour < 5000:  # 5000원 미만은 보통
+        return "보통", "🟡 노란색"
+    else:                       # 5000원 이상은 나쁨
+        return "나쁨", "🔴 빨간색"
 
 # -----------------------------------
-# 사이드바: 구독 서비스 입력 (input 대체)
+# 3. 화면 기본 설정 및 상태 초기화
 # -----------------------------------
-st.sidebar.header("새 구독 추가하기")
+st.set_page_config(page_title="구독 최적화 시스템", page_icon="💸", layout="wide")
+st.title("💸 내 지출을 지켜줘! 구독 관리 대시보드")
 
-# 서비스 선택 (사전 데이터 활용)
-choice = st.sidebar.selectbox("서비스 선택", ["(직접 입력)"] + list(service_data.keys()))
+if 'subscriptions' not in st.session_state:
+    st.session_state.subscriptions = load_data()
 
-if choice == "(직접 입력)":
-    name = st.sidebar.text_input("서비스 이름")
-    price = st.sidebar.number_input("가격(원)", min_value=0, step=100)
-    category = st.sidebar.text_input("카테고리 (예: OTT, 음악)")
+# ==========================================
+# 4. 좌측 사이드바: 입력부 (Input Form)
+# ==========================================
+st.sidebar.header("📝 새로운 구독 추가")
+
+selected_service = st.sidebar.selectbox(
+    "서비스 선택", 
+    list(service_data.keys()) + ["기타(직접 입력)"]
+)
+
+if selected_service == "기타(직접 입력)":
+    name = st.sidebar.text_input("서비스명을 직접 적어주세요")
+    default_price = 0  
+    default_category = ""
 else:
-    name = choice
-    price = service_data[choice]["가격"]
-    category = service_data[choice]["카테고리"]
-    st.sidebar.info(f"선택한 서비스: {price:,}원 / {category}")
+    name = selected_service
+    default_price = service_data[name]["가격"]
+    default_category = service_data[name]["카테고리"]
+    
+price = st.sidebar.number_input("월 결제 금액(원)", min_value=0, step=100, value=default_price)
+category = st.sidebar.text_input("카테고리", value=default_category)
+day = st.sidebar.number_input("매월 결제일", min_value=1, max_value=31, step=1)
+usage_time = st.sidebar.number_input("한 달 사용시간(시간)", min_value=0.0, step=1.0, value=10.0)
 
-month = st.sidebar.number_input("결제월(1~12)", min_value=1, max_value=12, value=date.today().month)
-day = st.sidebar.number_input("결제일(1~31)", min_value=1, max_value=31, value=1)
-usage_time = st.sidebar.number_input("월별 예상 사용 시간(시간)", min_value=0.0, step=1.0, value=10.0)
-
-if st.sidebar.button("구독 추가"):
+if st.sidebar.button("내 목록에 추가하기"):
     if name and price > 0:
         cost_per_hour = calculate_cost_per_hour(price, usage_time)
         grade, color = get_cost_grade(cost_per_hour)
         
-        new_sub = {
-            "이름": name, "가격": price, "결제월": month, "결제일": day,
-            "카테고리": category, "사용시간": usage_time, 
-            "시간당비용": cost_per_hour, "등급": grade, "색상": color
-        }
-        st.session_state.subs.append(new_sub)
-        save_data(st.session_state.subs)
-        st.sidebar.success(f"{name} 추가 완료!")
+        st.session_state.subscriptions.append({
+            "이름": name, 
+            "가격": price, 
+            "결제일": day,
+            "카테고리": category, 
+            "사용시간": usage_time,
+            "시간당비용": cost_per_hour,
+            "등급": grade,
+            "색상": color
+        })
+        save_data(st.session_state.subscriptions)
+        st.sidebar.success(f"'{name}' 추가 완료!")
     else:
-        st.sidebar.error("이름과 가격을 입력해주세요.")
+        st.sidebar.error("서비스명과 가격을 정확히 입력해주세요.")
 
-if st.sidebar.button("모든 데이터 초기화"):
-    st.session_state.subs = []
+if st.sidebar.button("전체 데이터 초기화"):
+    st.session_state.subscriptions = []
     save_data([])
     st.sidebar.warning("데이터가 초기화되었습니다.")
 
-# -----------------------------------
-# 메인 화면: 탭으로 나누어 분석 결과 보여주기 (print 대체)
-# -----------------------------------
-if not st.session_state.subs:
-    st.info("👈 왼쪽에서 구독 중인 서비스를 추가해주세요!")
+# ==========================================
+# 5. 우측 메인 화면: 출력부 (Report & Visualization)
+# ==========================================
+if not st.session_state.subscriptions:
+    st.info("👈 왼쪽 메뉴에서 구독 중인 서비스를 추가하여 대시보드를 활성화하세요.")
 else:
-    # 결제 예정 알림 (화면 상단에 항상 표시)
-    today_day = date.today().day
-    alerts = []
-    for s in st.session_state.subs:
-        days_left = s["결제일"] - today_day
-        if 0 <= days_left <= 3:
-            alerts.append(f"**{s['이름']}** 결제가 {days_left}일 남았습니다.")
+    df = pd.DataFrame(st.session_state.subscriptions)
     
-    if alerts:
-        st.error("🚨 **결제 예정 알림**\n\n" + "\n\n".join(alerts))
+    total_monthly = df['가격'].sum()
+    total_yearly = total_monthly * 12
+    
+    col1, col2 = st.columns(2)
+    col1.metric("월간 총 구독료", f"{total_monthly:,.0f} 원")
+    col2.metric("연간 예상 구독료", f"{total_yearly:,.0f} 원")
+    st.divider()
 
-    # 화면을 3개의 탭으로 나눔
-    tab1, tab2, tab3 = st.tabs(["📊 통합 대시보드", "✂️ 구독 다이어트 제안", "📅 결제 달력"])
+    st.subheader("📊 서비스별 가성비 (시간당 비용) 분석")
+    st.markdown("막대가 높을수록 **시간당 비용(가성비 나쁨)**이 높습니다.")
+    
+    color_map = {"좋음": "#2E7D32", "보통": "#FBC02D", "나쁨": "#C62828"}
+    fig = px.bar(
+        df, 
+        x='이름', 
+        y='시간당비용', 
+        color='등급',
+        color_discrete_map=color_map,
+        text=df['시간당비용'].apply(lambda x: f"{x:,.0f}원"),
+        labels={'이름': '서비스명', '시간당비용': '시간당 비용(원/시간)'}
+    )
+    fig.update_traces(textposition='outside')
+    fig.update_layout(height=400, margin=dict(t=20, b=20))
+    st.plotly_chart(fig, use_container_width=True)
+
+    tab1, tab2, tab3 = st.tabs(["📋 전체 리포트", "✂️ 구독 다이어트 제안", "📅 결제 통합 캘린더"])
 
     with tab1:
-        st.subheader("💰 월간 소비 분석")
-        total_price = sum(s["가격"] for s in st.session_state.subs)
-        col1, col2 = st.columns(2)
-        col1.metric("월 총 구독료", f"{total_price:,.0f} 원")
-        col2.metric("연간 예상 구독료", f"{total_price * 12:,.0f} 원")
-        
-        st.subheader("📋 구독 서비스 목록")
-        # 보기 예쁘게 데이터프레임으로 변환
-        df = pd.DataFrame(st.session_state.subs)
-        df_display = df[["이름", "카테고리", "가격", "결제일", "사용시간", "시간당비용", "등급", "색상"]]
-        st.dataframe(df_display, use_container_width=True)
+        st.markdown("#### 등록된 구독 리스트")
+        display_df = df[['이름', '카테고리', '가격', '결제일', '사용시간', '시간당비용', '등급', '색상']].copy()
+        display_df['시간당비용'] = display_df['시간당비용'].apply(lambda x: f"{x:,.0f}원")
+        st.dataframe(display_df, use_container_width=True)
 
     with tab2:
-        st.subheader("✂️ 구독 다이어트 제안")
+        st.subheader("💡 경제적 인사이트 강화")
         
-        # 1. 해지 권고 (사용시간, 가성비)
-        st.markdown("#### 1. 가성비 및 사용량 기반 권고")
+        # 1. 해지 권고 (기준: 3시간 이하 or 5000원 이상)
+        st.markdown("#### 1. 사용량 및 가성비 기반 해지 권고")
         cancel_found = False
-        for s in st.session_state.subs:
-            if s["사용시간"] <= 3:
-                st.warning(f"📉 **{s['이름']}**: 한 달에 3시간 이하로 사용 중입니다. 해지를 검토해 월 {s['가격']:,}원을 아껴보세요.")
+        
+        for _, row in df.iterrows():
+            # 조건 1: 사용시간 3시간 이하
+            if row['사용시간'] <= 3:
+                yearly_saving = row['가격'] * 12
+                st.warning(f"📉 **{row['이름']}**: 한 달 사용 시간이 {row['사용시간']}시간 이하로 매우 적습니다. "
+                           f"해지를 통해 **연간 {yearly_saving:,.0f}원**을 절약해 보세요!")
                 cancel_found = True
-            elif s["시간당비용"] > 5000:
-                st.warning(f"💸 **{s['이름']}**: 시간당 비용이 {s['시간당비용']:,.0f}원으로 가성비가 낮습니다.")
+            
+            # 조건 2: 시간당 비용 5000원 이상
+            elif row['시간당비용'] >= 5000:
+                yearly_saving = row['가격'] * 12
+                st.error(f"💸 **{row['이름']}**: 시간당 비용이 {row['시간당비용']:,.0f}원으로 "
+                         f"가성비 기준치(5,000원)를 초과했습니다. 해지 시 **연간 {yearly_saving:,.0f}원**을 아낄 수 있습니다!")
                 cancel_found = True
+
         if not cancel_found:
-            st.success("현재 해지를 권고할 만큼 가성비가 나쁜 서비스가 없습니다! 알뜰하게 잘 쓰고 계시네요.")
+            st.success("현재 기준(사용시간 3시간 이하 또는 시간당 비용 5,000원 이상)에 해당하는 해지 권고 서비스가 없습니다. 알뜰하게 잘 사용 중이시네요!")
+
+        st.markdown("---")
 
         # 2. 카테고리 중복 분석
         st.markdown("#### 2. 중복 카테고리 기반 절약 제안")
-        category_services = {}
-        for s in st.session_state.subs:
-            cat = s["카테고리"]
-            if cat not in category_services:
-                category_services[cat] = []
-            category_services[cat].append(s)
-
-        found_dup = False
-        for cat, services in category_services.items():
-            if len(services) >= 2:
-                found_dup = True
-                best_service = min(services, key=lambda x: x["시간당비용"])
-                st.info(f"**[{cat}] 카테고리에 중복 구독이 {len(services)}개 있습니다!**")
-                
-                savings = 0
-                for s in services:
-                    if s["이름"] != best_service["이름"]:
-                        savings += s["가격"] * 12
-                
-                st.write(f"💡 가성비가 가장 좋은 **{best_service['이름']}**만 남기고 나머지를 해지하면, **연간 {savings:,.0f}원**을 절약할 수 있습니다.")
+        category_groups = df.groupby('카테고리')
+        diet_found = False
         
-        if not found_dup:
+        for category, group in category_groups:
+            if len(group) >= 2:
+                diet_found = True
+                best_service = group.loc[group['시간당비용'].idxmin()]
+                other_services = group[group['이름'] != best_service['이름']]
+                
+                savings_yearly = other_services['가격'].sum() * 12
+                target_names = ", ".join(other_services['이름'].tolist())
+                
+                st.info(
+                    f"🚨 **[{category}] 카테고리 중복!**\n\n"
+                    f"현재 가성비가 가장 좋은 것은 **{best_service['이름']}**입니다.\n\n"
+                    f"**{target_names}**을(를) 해지하고 **{best_service['이름']}**만 유지할 경우, "
+                    f"**연간 {savings_yearly:,.0f}원**을 절약할 수 있습니다!"
+                )
+            
+        if not diet_found:
             st.success("중복으로 구독 중인 카테고리가 없습니다.")
 
     with tab3:
-        st.subheader("📅 이번 달 구독료 통합 캘린더")
-        sorted_subs = sorted(st.session_state.subs, key=lambda x: x["결제일"])
+        st.markdown("#### 📅 이번 달 결제 타임라인")
+        sorted_df = df.sort_values(by='결제일')
         
-        for s in sorted_subs:
-            st.markdown(f"**{s['결제일']}일** : {s['이름']} ( {s['가격']:,} 원 )")
+        for _, row in sorted_df.iterrows():
+            with st.container():
+                col_date, col_desc = st.columns([1, 4])
+                with col_date:
+                    st.markdown(f"### {row['결제일']}일")
+                with col_desc:
+                    st.markdown(f"**{row['이름']}** 결제 예정")
+                    st.caption(f"금액: {row['가격']:,}원 | 카테고리: {row['카테고리']}")
+                st.divider()
